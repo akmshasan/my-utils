@@ -74,7 +74,7 @@ func Base64Decode(in Base64Input) (Base64Output, error) {
 }
 
 func registerBase64(s *mcp.Server) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "base64_encode",
 		Title:       "Base64 encode",
 		Description: "Encode UTF-8 text as base64.",
@@ -84,7 +84,7 @@ func registerBase64(s *mcp.Server) {
 		return nil, out, err
 	})
 
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "base64_decode",
 		Title:       "Base64 decode",
 		Description: "Decode base64 to text. Binary (non-UTF-8) results are returned as hex.",

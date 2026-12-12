@@ -1,0 +1,93 @@
+{
+  "realm": "mcp",
+  "enabled": true,
+  "accessTokenLifespan": 300,
+  "defaultDefaultClientScopes": ["basic"],
+  "clientScopes": [
+    {
+      "name": "basic",
+      "description": "Adds the sub claim (Keycloak's built-in basic scope, redefined because a realm import that lists clientScopes replaces the defaults)",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "false" },
+      "protocolMappers": [
+        {
+          "name": "sub",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-sub-mapper",
+          "config": { "access.token.claim": "true", "introspection.token.claim": "true" }
+        }
+      ]
+    },
+    {
+      "name": "mcp:tools",
+      "description": "Call my-utils tools. Its audience mapper puts the MCP server's URL into aud (RFC 8707).",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "true" },
+      "protocolMappers": [
+        {
+          "name": "mcp-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "http://127.0.0.1:18080/mcp",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "mcp:jwt",
+      "description": "Per-tool scope required by jwt_decode (requested on demand: optional scope)",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "true" }
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "mcp-test",
+      "description": "TEST ONLY. Has mcp:tools by default and may request mcp:jwt.",
+      "secret": "mcp-test-secret",
+      "publicClient": false,
+      "serviceAccountsEnabled": true,
+      "fullScopeAllowed": false,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "defaultClientScopes": ["basic", "mcp:tools"],
+      "optionalClientScopes": ["mcp:jwt"]
+    },
+    {
+      "clientId": "no-aud-client",
+      "description": "TEST ONLY. Valid realm token, but not issued for the MCP server (wrong audience).",
+      "secret": "no-aud-client-secret",
+      "publicClient": false,
+      "serviceAccountsEnabled": true,
+      "fullScopeAllowed": false,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "defaultClientScopes": ["basic"]
+    },
+    {
+      "clientId": "aud-only-client",
+      "description": "TEST ONLY. Right audience, but without the mcp:tools scope.",
+      "secret": "aud-only-client-secret",
+      "publicClient": false,
+      "serviceAccountsEnabled": true,
+      "fullScopeAllowed": false,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "defaultClientScopes": ["basic"],
+      "protocolMappers": [
+        {
+          "name": "mcp-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "http://127.0.0.1:18080/mcp",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ]
+}

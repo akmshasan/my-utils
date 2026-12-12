@@ -48,6 +48,9 @@ type Auth struct {
 	Options  *auth.RequireBearerTokenOptions
 	// PublicRoutes are served without auth, e.g. OAuth metadata documents.
 	PublicRoutes map[string]http.Handler
+	// PostAuth, if set, wraps the MCP handler after the token is verified
+	// (it can read auth.TokenInfoFromContext), e.g. per-tool scope step-up.
+	PostAuth func(http.Handler) http.Handler
 }
 
 // StaticTokenAuth: one shared secret. Fine for personal or internal use.
@@ -80,6 +83,7 @@ func OAuthAuth(ctx context.Context, cfg oauth.Config) (*Auth, error) {
 			ClockSkew:           30 * time.Second, // tolerate small clock drift vs. the issuer
 		},
 		PublicRoutes: routes,
+		PostAuth:     oauth.StepUpMiddleware(cfg, maxBodyBytes),
 	}, nil
 }
 
@@ -124,7 +128,11 @@ func Handler(server *mcp.Server, cfg Config) http.Handler {
 
 	var protected http.Handler = mcpHandler
 	if cfg.Auth != nil {
-		protected = auth.RequireBearerToken(cfg.Auth.Verifier, cfg.Auth.Options)(mcpHandler)
+		inner := http.Handler(mcpHandler)
+		if cfg.Auth.PostAuth != nil {
+			inner = cfg.Auth.PostAuth(inner)
+		}
+		protected = auth.RequireBearerToken(cfg.Auth.Verifier, cfg.Auth.Options)(inner)
 		for path, h := range cfg.Auth.PublicRoutes {
 			mux.Handle(path, h)
 		}

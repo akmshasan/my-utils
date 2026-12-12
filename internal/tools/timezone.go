@@ -94,7 +94,7 @@ func parseTime(s string, loc *time.Location, now time.Time) (time.Time, error) {
 }
 
 func registerTimezone(s *mcp.Server) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "timezone_convert",
 		Title:       "Convert timezone",
 		Description: "Convert a point in time between IANA timezones (DST-aware).",

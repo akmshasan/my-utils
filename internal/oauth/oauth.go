@@ -58,6 +58,9 @@ type Config struct {
 	// RequiredScopes must ALL be present in the token (403 otherwise).
 	// (env MCP_OAUTH_REQUIRED_SCOPES, space or comma separated)
 	RequiredScopes []string
+	// ToolScopes: extra scopes needed per tool, e.g. jwt_decode -> mcp:jwt.
+	// (env MCP_OAUTH_TOOL_SCOPES="jwt_decode=mcp:jwt;hash=mcp:crypto")
+	ToolScopes ToolScopes
 	// DiscoveryTimeout bounds the startup OIDC discovery request.
 	DiscoveryTimeout time.Duration
 }
@@ -212,7 +215,7 @@ func MetadataHandler(cfg Config) http.Handler {
 	return auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
 		Resource:               cfg.ResourceURL,
 		AuthorizationServers:   []string{cfg.Issuer},
-		ScopesSupported:        cfg.RequiredScopes,
+		ScopesSupported:        cfg.AllScopes(),
 		BearerMethodsSupported: []string{"header"}, // never accept tokens in query strings
 		ResourceName:           "my-utils MCP server",
 	})

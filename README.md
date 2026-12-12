@@ -60,6 +60,7 @@ internal/tools/
 make build     # -> bin/my-utils
 make test      # go test -race ./...
 make cover     # coverage across packages (as CI measures it; CI fails below 85%)
+make e2e-keycloak  # OAuth end-to-end against a real Keycloak (Docker)
 make run-http  # HTTP on 127.0.0.1:8080/mcp, metrics on :9090
 make obs-up    # local server + Jaeger + Prometheus
 make inspect   # MCP Inspector web UI (needs Node.js)
@@ -121,6 +122,7 @@ client ── /mcp + Bearer <JWT> ──────────▶ my-utils: ch
 | `MCP_OAUTH_AUDIENCE` | no | expected `aud` if your IdP uses something else (e.g. an Auth0 API identifier) |
 | `MCP_OAUTH_JWKS_URL` | no | skip OIDC discovery and use this key set directly |
 | `MCP_OAUTH_REQUIRED_SCOPES` | no | space/comma list; tokens missing any get **403** `insufficient_scope` |
+| `MCP_OAUTH_TOOL_SCOPES` | no | extra scopes per tool, `tool=scope1 scope2;tool2=scope3`, e.g. `jwt_decode=mcp:jwt` |
 
 What is enforced:
 - **Signature** against the issuer's JWKS. Keys are cached and re-fetched on an unknown `kid`, so rotation just works.
@@ -131,6 +133,37 @@ What is enforced:
 - HTTPS for the issuer and resource URL (plain HTTP allowed only for `localhost`).
 - Invalid or expired token: **401** `error="invalid_token"`; missing scope: **403** `error="insufficient_scope"`.
 - The caller's identity (`sub`, `client_id`) is added to trace spans as `user.id` / `oauth.client_id`.
+
+### Per-tool scopes and step-up
+
+`MCP_OAUTH_TOOL_SCOPES=jwt_decode=mcp:jwt` means every call still needs the required scopes, and
+`jwt_decode` also needs `mcp:jwt`. Calling it without that scope returns
+
+```
+HTTP 403   WWW-Authenticate: Bearer error="insufficient_scope", scope="mcp:tools mcp:jwt", resource_metadata="..."
+```
+
+That tells the client which scope to ask for when it re-authorizes ("step-up", MCP spec), so users
+grant sensitive scopes only when they first use the tool that needs them.
+
+It is enforced twice, on purpose:
+1. **HTTP layer:** peeks at the JSON-RPC body to return the spec's 403 + challenge.
+2. **MCP layer:** re-checks on the request *as the SDK parsed it*. This is the authoritative check,
+   so a body that two JSON parsers read differently cannot sneak past.
+
+The metadata document lists all scopes (`scopes_supported`), and an unknown tool name in the config
+stops the server at startup, so a typo can't leave a tool unprotected.
+
+### Testing against a real identity provider
+
+```sh
+make e2e-keycloak        # Docker: Keycloak + realm-mcp.json, then 12 checks with real tokens
+```
+
+`deploy/keycloak/realm-mcp.json` holds the test realm: an `mcp:tools` scope with an audience mapper,
+an optional `mcp:jwt` scope, and three **test-only** clients (valid, wrong audience, missing scope).
+The script checks valid/invalid/tampered tokens, the per-tool step-up, and signing-key rotation while
+the server keeps running. CI runs it on every PR.
 
 Example with Keycloak:
 
@@ -221,6 +254,7 @@ Jaeger: http://localhost:16686, Prometheus: http://localhost:9091, MCP: http://l
 | Job | What it checks / does |
 |---|---|
 | **go** | `go mod tidy -diff`, gofmt + vet, staticcheck, `go test -race` with cross-package coverage (**fails below 85%**), govulncheck |
+| **keycloak-e2e** | real Keycloak in Docker + the binary: 12 OAuth checks incl. step-up and key rotation |
 | **helm** | `helm lint --strict` (defaults + all features), kubeconform against Kubernetes + CRD schemas, the multi-replica guard |
 | **docker** | builds the image, runs it, `scripts/smoke-test.sh` (health, auth, MCP handshake, tool/resource/prompt, metrics), checks non-root and a clean SIGTERM exit. On `main`/tags: multi-arch (amd64+arm64) push to `ghcr.io/akmshasan/my-utils` with SBOM + provenance |
 | **chart** | `v*` tags only: `helm push` to `oci://ghcr.io/akmshasan/charts/my-utils` |
@@ -275,6 +309,7 @@ helm test my-utils -n mcp           # wget /healthz from inside the cluster
 | `auth.mode`                | `token` | `token` (Secret → `MCP_AUTH_TOKEN`), `oauth`, or `none` |
 | `auth.oauth.issuer` / `.resourceURL` | `""` | required for `oauth`; `resourceURL` must end with `/mcp` (checked at install) |
 | `auth.oauth.audience` / `.jwksURL` / `.requiredScopes` | empty | optional OAuth settings |
+| `auth.oauth.toolScopes` | `{}` | per-tool scopes, e.g. `{jwt_decode: [mcp:jwt]}` |
 | `auth.existingSecret`      | `""`    | use your own Secret (External Secrets, Sealed Secrets); otherwise the chart creates one |
 | `auth.token`               | `""`    | empty = random token generated once and kept across upgrades (`lookup`) |
 | `ingress.*`                | off     | SSE needs proxy buffering off + long timeouts (see `values.yaml`) |
@@ -336,4 +371,3 @@ Then in Claude Code: `/mcp` to check it is connected, and ask e.g.
 ## Next steps
 
 1. Alerting rules (PrometheusRule) + a Grafana dashboard for the metrics above.
-2. Per-tool authorization: map OAuth scopes to individual tools.
