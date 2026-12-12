@@ -165,3 +165,18 @@ func TestHTTPMetrics(t *testing.T) {
 		t.Errorf("/metrics on MCP port: status %d, want 404", resp.StatusCode)
 	}
 }
+
+func TestCrossSiteBrowserRequestRejected(t *testing.T) {
+	ts := startServer(t, Config{AuthToken: token})
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+MCPPath, strings.NewReader(`{}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Sec-Fetch-Site", "cross-site") // what a browser sends from another origin
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("cross-site POST: status %d, want 403", resp.StatusCode)
+	}
+}
