@@ -1,0 +1,33 @@
+# Local observability playground:  make obs-up
+#   MCP server  http://localhost:8080/mcp   (token: dev-token)
+#   Jaeger UI   http://localhost:16686       (traces)
+#   Prometheus  http://localhost:9091        (metrics; query mcp_server_requests_total)
+name: mcp-observability
+
+services:
+  my-utils:
+    build:
+      context: ../..
+      args:
+        VERSION: compose
+    environment:
+      MCP_AUTH_TOKEN: dev-token
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      OTEL_SERVICE_NAME: my-utils-mcp
+      OTEL_RESOURCE_ATTRIBUTES: deployment.environment=local
+    command: ["-log-level", "debug"]
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on: [jaeger]
+
+  jaeger:
+    image: jaegertracing/jaeger:2.1.0   # all-in-one; receives OTLP on 4317 (gRPC) / 4318 (HTTP)
+    ports:
+      - "127.0.0.1:16686:16686"
+
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "127.0.0.1:9091:9090"

@@ -1,0 +1,27 @@
+my-utils MCP server deployed: {{ include "my-utils.fullname" . }} ({{ if .Values.mcp.stateless }}stateless{{ else }}stateful sessions{{ end }})
+
+MCP endpoint (in cluster):
+  http://{{ include "my-utils.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}/mcp
+{{- if .Values.ingress.enabled }}
+{{- range .Values.ingress.hosts }}
+  http{{ if $.Values.ingress.tls }}s{{ end }}://{{ .host }}/mcp
+{{- end }}
+{{- end }}
+
+Try it locally:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "my-utils.fullname" . }} 8080:{{ .Values.service.port }}
+  curl http://127.0.0.1:8080/healthz
+{{- if .Values.auth.enabled }}
+
+Bearer token:
+  kubectl -n {{ .Release.Namespace }} get secret {{ include "my-utils.secretName" . }} -o jsonpath='{.data.{{ include "my-utils.secretKey" . }}}' | base64 -d
+
+Connect Claude Code:
+  claude mcp add --transport http my-utils-k8s http://127.0.0.1:8080/mcp --header "Authorization: Bearer <token>"
+{{- else }}
+
+WARNING: auth.enabled=false - the /mcp endpoint is unauthenticated.
+
+Connect Claude Code:
+  claude mcp add --transport http my-utils-k8s http://127.0.0.1:8080/mcp
+{{- end }}

@@ -1,0 +1,7 @@
+global:
+  scrape_interval: 5s   # fast, for local experiments only
+
+scrape_configs:
+  - job_name: my-utils
+    static_configs:
+      - targets: ["my-utils:9090"]

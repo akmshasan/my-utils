@@ -1,0 +1,149 @@
+# Default values for my-utils.
+
+image:
+  repository: my-utils   # e.g. asia-southeast1-docker.pkg.dev/<project>/<repo>/my-utils
+  tag: ""                  # defaults to .Chart.AppVersion
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+replicaCount: 1
+
+mcp:
+  # Stateful (false): the server keeps MCP sessions in memory. With more than
+  # one replica, a client's requests may hit a pod that does not know its
+  # session, so the chart REFUSES replicaCount > 1 / autoscaling unless
+  # stateless is true.
+  # Stateless (true): every request is independent; scale freely.
+  stateless: false
+  logLevel: info   # debug | info | warn | error
+  port: 8080
+
+metrics:
+  enabled: true
+  port: 9090
+  # Prometheus Operator ServiceMonitor (needs the monitoring.coreos.com CRDs).
+  # VictoriaMetrics operator converts ServiceMonitors to VMServiceScrape automatically.
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    scrapeTimeout: 10s
+    labels: {}          # e.g. release: kube-prometheus-stack
+  # Classic prometheus.io/* annotations on the pod, for annotation-based scraping.
+  podAnnotations: false
+
+tracing:
+  # Sets OTEL_* env vars. Endpoint of an OTLP/HTTP receiver (OTel Collector, Tempo, Jaeger...).
+  enabled: false
+  endpoint: http://otel-collector.observability.svc:4318
+  # parentbased_traceidratio + 0.1 = keep 10% of new traces, always follow the caller's decision.
+  sampler: parentbased_traceidratio
+  samplerArg: "0.1"
+  # Extra resource attributes, e.g. deployment.environment=prod
+  resourceAttributes: ""
+
+auth:
+  # Static bearer token for /mcp. Strongly recommended for anything beyond local testing.
+  enabled: true
+  # Use an existing Secret (recommended: create it with External Secrets / Sealed Secrets).
+  existingSecret: ""
+  existingSecretKey: token
+  # Only used when existingSecret is empty: the chart creates a Secret with this
+  # token. If left empty, a random token is generated once and kept across upgrades.
+  token: ""
+
+# Extra environment variables for the container.
+extraEnv: []
+#  - name: FOO
+#    value: bar
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}   # e.g. iam.gke.io/gcp-service-account: ...
+  # The server never talks to the Kubernetes API, so do not mount a token.
+  automountServiceAccountToken: false
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532    # distroless "nonroot"
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+service:
+  type: ClusterIP
+  port: 80
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""      # e.g. nginx
+  annotations: {}
+  # MCP uses Server-Sent Events (long-lived streaming responses). Proxies must
+  # not buffer them and must allow long read timeouts. ingress-nginx example:
+  #   nginx.ingress.kubernetes.io/proxy-buffering: "off"
+  #   nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+  #   nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+  hosts:
+    - host: mcp.example.local
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+  #  - secretName: mcp-tls
+  #    hosts: [mcp.example.local]
+
+resources:
+  # Pure CPU-light tools; tune with real metrics.
+  requests:
+    cpu: 10m
+    memory: 32Mi
+  limits:
+    memory: 128Mi   # no CPU limit on purpose: avoids throttling, requests guarantee share
+
+livenessProbe:
+  httpGet:
+    path: /healthz
+    port: http
+  periodSeconds: 20
+  timeoutSeconds: 2
+  failureThreshold: 3
+
+readinessProbe:
+  httpGet:
+    path: /healthz
+    port: http
+  periodSeconds: 10
+  timeoutSeconds: 2
+  failureThreshold: 2
+
+# Must be longer than the server's 10s graceful shutdown.
+terminationGracePeriodSeconds: 30
+
+autoscaling:
+  enabled: false   # requires mcp.stateless=true
+  minReplicas: 2
+  maxReplicas: 5
+  targetCPUUtilizationPercentage: 70
+
+podDisruptionBudget:
+  enabled: false   # useful only with >= 2 replicas
+  minAvailable: 1
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []

@@ -1,0 +1,11 @@
+.git
+bin/
+deploy/
+*.test
+coverage.out
+.DS_Store
+.idea/
+.vscode/
+README.md
+Dockerfile
+.dockerignore
