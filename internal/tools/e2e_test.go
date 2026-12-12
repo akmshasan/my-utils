@@ -91,3 +91,38 @@ func TestE2EToolErrorIsReportedToModel(t *testing.T) {
 		t.Fatal("expected IsError=true")
 	}
 }
+
+// Every tool is reachable over MCP and its handler maps errors to isError.
+func TestE2EAllTools(t *testing.T) {
+	cs := connect(t)
+	ok := map[string]map[string]any{
+		"uuid_generate":    {"version": 7, "count": 2},
+		"hash":             {"text": "x", "encoding": "base64"},
+		"base64_encode":    {"text": "hello"},
+		"base64_decode":    {"text": "aGVsbG8="},
+		"jwt_decode":       {"token": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.x"},
+		"timezone_convert": {"time": "2026-01-01 09:00", "to_zones": []string{"UTC"}},
+		"cron_explain":     {"expression": "@hourly"},
+	}
+	bad := map[string]map[string]any{
+		"uuid_generate":    {"version": 1},
+		"hash":             {"text": "x", "algorithm": "crc"},
+		"base64_encode":    {"text": "x", "variant": "nope"},
+		"base64_decode":    {"text": "%%%"},
+		"jwt_decode":       {"token": "nope"},
+		"timezone_convert": {"to_zones": []string{}},
+		"cron_explain":     {"expression": "* *"},
+	}
+	for name, args := range ok {
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil || res.IsError {
+			t.Errorf("%s(%v): err=%v res=%+v", name, args, err, res)
+		}
+	}
+	for name, args := range bad {
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil || !res.IsError {
+			t.Errorf("%s(%v): want tool error, got err=%v res=%+v", name, args, err, res)
+		}
+	}
+}

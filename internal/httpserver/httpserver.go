@@ -9,8 +9,9 @@
 //
 // Routes:
 //
-//	/mcp      MCP endpoint (bearer auth when a token is configured)
+//	/mcp      MCP endpoint (bearer auth: static token or OAuth 2.1)
 //	/healthz  liveness probe, never authenticated
+//	/.well-known/oauth-protected-resource[/mcp]  OAuth metadata (OAuth mode only, public)
 package httpserver
 
 import (
@@ -27,6 +28,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/akmshasan/my-utils/internal/oauth"
 	"github.com/akmshasan/my-utils/internal/telemetry"
 )
 
@@ -38,12 +40,55 @@ const (
 	maxBodyBytes = 4 << 20
 )
 
+// Auth protects /mcp. nil means no authentication.
+type Auth struct {
+	// Mode is a label for logs: "token" or "oauth".
+	Mode     string
+	Verifier auth.TokenVerifier
+	Options  *auth.RequireBearerTokenOptions
+	// PublicRoutes are served without auth, e.g. OAuth metadata documents.
+	PublicRoutes map[string]http.Handler
+}
+
+// StaticTokenAuth: one shared secret. Fine for personal or internal use.
+func StaticTokenAuth(token string) *Auth {
+	return &Auth{
+		Mode:     "token",
+		Verifier: staticTokenVerifier(token),
+		Options:  &auth.RequireBearerTokenOptions{AllowMissingExpiration: true}, // a static token has no expiry
+	}
+}
+
+// OAuthAuth makes /mcp an OAuth 2.1 resource server: JWT access tokens are
+// verified against the issuer, and RFC 9728 metadata is served publicly so
+// clients can discover the authorization server from the 401 challenge.
+func OAuthAuth(ctx context.Context, cfg oauth.Config) (*Auth, error) {
+	verifier, err := oauth.NewVerifier(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	routes := map[string]http.Handler{}
+	for _, p := range oauth.MetadataPaths(cfg) {
+		routes["GET "+p] = oauth.MetadataHandler(cfg)
+	}
+	return &Auth{
+		Mode:     "oauth",
+		Verifier: verifier,
+		Options: &auth.RequireBearerTokenOptions{
+			ResourceMetadataURL: oauth.MetadataURL(cfg),
+			Scopes:              cfg.RequiredScopes,
+			ClockSkew:           30 * time.Second, // tolerate small clock drift vs. the issuer
+		},
+		PublicRoutes: routes,
+	}, nil
+}
+
 type Config struct {
 	Addr string
-	// AuthToken enables static bearer-token auth when non-empty. Good enough
-	// for internal services; use OAuth (see the SDK's auth package) for
-	// anything user-facing.
-	AuthToken string
+	// Listener, if set, is used instead of listening on Addr (tests use
+	// this to get a random free port).
+	Listener net.Listener
+	Auth     *Auth
 	// Stateless disables MCP sessions: each request gets a fresh session.
 	// Easier to scale horizontally (no sticky sessions), but no
 	// server→client requests or notifications between calls.
@@ -75,18 +120,20 @@ func Handler(server *mcp.Server, cfg Config) http.Handler {
 		},
 	)
 
+	mux := http.NewServeMux()
+
 	var protected http.Handler = mcpHandler
-	if cfg.AuthToken != "" {
-		protected = auth.RequireBearerToken(staticTokenVerifier(cfg.AuthToken), &auth.RequireBearerTokenOptions{
-			AllowMissingExpiration: true, // a static token has no expiry
-		})(mcpHandler)
+	if cfg.Auth != nil {
+		protected = auth.RequireBearerToken(cfg.Auth.Verifier, cfg.Auth.Options)(mcpHandler)
+		for path, h := range cfg.Auth.PublicRoutes {
+			mux.Handle(path, h)
+		}
 	}
 	// Outermost: reject browser cross-site requests (Sec-Fetch-Site / Origin
 	// checks, Go 1.25+ stdlib) before auth even runs. Non-browser MCP
 	// clients send no such headers and are unaffected.
 	protected = http.NewCrossOriginProtection().Handler(protected)
 
-	mux := http.NewServeMux()
 	// Metrics wrap auth too, so rejected (401) requests are counted.
 	mux.Handle(MCPPath, cfg.Metrics.InstrumentHTTP(protected))
 	mux.HandleFunc("GET "+HealthPath, func(w http.ResponseWriter, _ *http.Request) {
@@ -103,9 +150,12 @@ func Run(ctx context.Context, server *mcp.Server, cfg Config) error {
 		logger = slog.Default()
 	}
 
-	ln, err := net.Listen("tcp", cfg.Addr)
-	if err != nil {
-		return err
+	ln := cfg.Listener
+	if ln == nil {
+		var err error
+		if ln, err = net.Listen("tcp", cfg.Addr); err != nil {
+			return err
+		}
 	}
 
 	srv := &http.Server{
@@ -118,7 +168,11 @@ func Run(ctx context.Context, server *mcp.Server, cfg Config) error {
 
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.Serve(ln) }()
-	logger.Info("listening", "addr", ln.Addr().String(), "endpoint", MCPPath, "auth", cfg.AuthToken != "", "stateless", cfg.Stateless)
+	authMode := "none"
+	if cfg.Auth != nil {
+		authMode = cfg.Auth.Mode
+	}
+	logger.Info("listening", "addr", ln.Addr().String(), "endpoint", MCPPath, "auth", authMode, "stateless", cfg.Stateless)
 
 	select {
 	case err := <-errCh:

@@ -44,6 +44,8 @@ internal/server/          New(): one constructor that registers everything (+ pr
 internal/httpserver/      Streamable HTTP: /mcp, /healthz, bearer auth, graceful shutdown
 internal/resources/       static resources + resource template (cheatsheet embedded via go:embed)
 internal/prompts/         prompt templates
+internal/oauth/           OAuth 2.1 resource server: JWT verification, RFC 9728 metadata
+internal/oauth/oauthtest/ fake identity provider for tests (discovery, JWKS, token minting)
 internal/telemetry/       OTel tracing setup, Prometheus metrics, MCP middleware (spans + metrics)
 internal/tools/
   register.go             registers every tool
@@ -57,6 +59,7 @@ internal/tools/
 ```sh
 make build     # -> bin/my-utils
 make test      # go test -race ./...
+make cover     # coverage across packages (as CI measures it; CI fails below 85%)
 make run-http  # HTTP on 127.0.0.1:8080/mcp, metrics on :9090
 make obs-up    # local server + Jaeger + Prometheus
 make inspect   # MCP Inspector web UI (needs Node.js)
@@ -75,9 +78,10 @@ MCP_AUTH_TOKEN=change-me ./bin/my-utils -transport http -addr 127.0.0.1:8080
 |------------------------------------|------------------|-----------------------------------------------|
 | `-transport` / `MCP_TRANSPORT`     | `stdio`          | `stdio` or `http`                             |
 | `-addr` / `MCP_ADDR`               | `127.0.0.1:8080` | use `:8080` in a container                    |
-| `MCP_AUTH_TOKEN` (env only)        | unset            | when set, `/mcp` requires `Authorization: Bearer <token>` |
+| `MCP_AUTH_TOKEN` (env only)        | unset            | static token: `/mcp` requires `Authorization: Bearer <token>` |
+| `MCP_OAUTH_*` (env only)           | unset            | OAuth 2.1 instead of a static token, see [Authentication](#authentication) |
 | `-stateless`                       | off              | no sessions; easier horizontal scaling        |
-| `-log-level`                       | `info`           | `debug` logs every HTTP request               |
+| `-log-level` / `MCP_LOG_LEVEL`     | `info`           | `debug` logs every HTTP request               |
 
 Endpoints: `POST/GET/DELETE /mcp` (MCP), `GET /healthz` (no auth, for probes).
 
@@ -87,6 +91,61 @@ Connect Claude Code to it:
 claude mcp add --transport http my-utils-http http://127.0.0.1:8080/mcp \
   --header "Authorization: Bearer change-me"
 ```
+
+## Authentication
+
+HTTP mode supports three modes. Pick one with environment variables:
+
+| Mode | Set | Good for |
+|---|---|---|
+| none | nothing (logs a warning) | localhost experiments |
+| static token | `MCP_AUTH_TOKEN` | personal use, internal services |
+| **OAuth 2.1** | `MCP_OAUTH_ISSUER` + `MCP_RESOURCE_URL` | multiple users, per-user identity, revocable short-lived tokens |
+
+### OAuth 2.1 (MCP authorization spec)
+
+The server is an OAuth **resource server**: it never sees passwords or issues tokens.
+An external identity provider (Keycloak, Auth0, Entra ID, Okta, ...) does that.
+
+```
+client ── /mcp (no token) ──────────────▶ my-utils: 401, WWW-Authenticate: Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
+client ── GET that metadata ────────────▶ my-utils: { "authorization_servers": ["https://idp.example.com/realms/mcp"], ... }
+client ── login (auth code + PKCE) ─────▶ identity provider ──▶ JWT access token (aud = https://mcp.example.com/mcp)
+client ── /mcp + Bearer <JWT> ──────────▶ my-utils: checks signature (JWKS), iss, aud, exp, required scopes
+```
+
+| Env | Required | Meaning |
+|---|---|---|
+| `MCP_OAUTH_ISSUER` | yes | issuer URL, must equal the token's `iss` |
+| `MCP_RESOURCE_URL` | yes | this server's public URL **including `/mcp`**; the default expected audience |
+| `MCP_OAUTH_AUDIENCE` | no | expected `aud` if your IdP uses something else (e.g. an Auth0 API identifier) |
+| `MCP_OAUTH_JWKS_URL` | no | skip OIDC discovery and use this key set directly |
+| `MCP_OAUTH_REQUIRED_SCOPES` | no | space/comma list; tokens missing any get **403** `insufficient_scope` |
+
+What is enforced:
+- **Signature** against the issuer's JWKS. Keys are cached and re-fetched on an unknown `kid`, so rotation just works.
+  Only asymmetric algorithms (RS/PS/ES/EdDSA): no `none`, no HMAC.
+- **Audience** (RFC 8707): a token minted for another API is rejected even if it is otherwise valid.
+- **Expiry** (`exp` is required) with 30s clock skew, **issuer**, **required scopes**
+  (`scope` string or `scp` array).
+- HTTPS for the issuer and resource URL (plain HTTP allowed only for `localhost`).
+- Invalid or expired token: **401** `error="invalid_token"`; missing scope: **403** `error="insufficient_scope"`.
+- The caller's identity (`sub`, `client_id`) is added to trace spans as `user.id` / `oauth.client_id`.
+
+Example with Keycloak:
+
+```sh
+MCP_OAUTH_ISSUER=https://keycloak.example.com/realms/mcp \
+MCP_RESOURCE_URL=https://mcp.example.com/mcp \
+MCP_OAUTH_REQUIRED_SCOPES=mcp:tools \
+  ./bin/my-utils -transport http -addr :8080
+```
+
+Keycloak setup, in short: create realm `mcp`, a client scope `mcp:tools`, and an **Audience mapper**
+on that scope that adds `https://mcp.example.com/mcp` to `aud` (Keycloak does not add it by default:
+this is the most common reason for "invalid audience" errors). Then connect with
+`claude mcp add --transport http my-utils https://mcp.example.com/mcp`: Claude Code reads the 401,
+finds Keycloak through the metadata, and opens a browser to log in.
 
 ## Observability
 
@@ -161,7 +220,7 @@ Jaeger: http://localhost:16686, Prometheus: http://localhost:9091, MCP: http://l
 
 | Job | What it checks / does |
 |---|---|
-| **go** | `go mod tidy -diff`, gofmt + vet, staticcheck, `go test -race` with coverage (in the run summary), govulncheck |
+| **go** | `go mod tidy -diff`, gofmt + vet, staticcheck, `go test -race` with cross-package coverage (**fails below 85%**), govulncheck |
 | **helm** | `helm lint --strict` (defaults + all features), kubeconform against Kubernetes + CRD schemas, the multi-replica guard |
 | **docker** | builds the image, runs it, `scripts/smoke-test.sh` (health, auth, MCP handshake, tool/resource/prompt, metrics), checks non-root and a clean SIGTERM exit. On `main`/tags: multi-arch (amd64+arm64) push to `ghcr.io/akmshasan/my-utils` with SBOM + provenance |
 | **chart** | `v*` tags only: `helm push` to `oci://ghcr.io/akmshasan/charts/my-utils` |
@@ -213,7 +272,9 @@ helm test my-utils -n mcp           # wget /healthz from inside the cluster
 | Value                      | Default | Notes |
 |----------------------------|---------|-------|
 | `mcp.stateless`            | `false` | must be `true` for >1 replica or HPA. The chart **fails** otherwise, because sessions live in one pod's memory |
-| `auth.enabled`             | `true`  | bearer token from a Secret, passed as `MCP_AUTH_TOKEN` |
+| `auth.mode`                | `token` | `token` (Secret → `MCP_AUTH_TOKEN`), `oauth`, or `none` |
+| `auth.oauth.issuer` / `.resourceURL` | `""` | required for `oauth`; `resourceURL` must end with `/mcp` (checked at install) |
+| `auth.oauth.audience` / `.jwksURL` / `.requiredScopes` | empty | optional OAuth settings |
 | `auth.existingSecret`      | `""`    | use your own Secret (External Secrets, Sealed Secrets); otherwise the chart creates one |
 | `auth.token`               | `""`    | empty = random token generated once and kept across upgrades (`lookup`) |
 | `ingress.*`                | off     | SSE needs proxy buffering off + long timeouts (see `values.yaml`) |
@@ -275,4 +336,4 @@ Then in Claude Code: `/mcp` to check it is connected, and ask e.g.
 ## Next steps
 
 1. Alerting rules (PrometheusRule) + a Grafana dashboard for the metrics above.
-2. OAuth 2.1 instead of a static token (SDK `auth` package, protected resource metadata).
+2. Per-tool authorization: map OAuth scopes to individual tools.

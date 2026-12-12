@@ -1,4 +1,5 @@
 {{- include "my-utils.validate" . }}
+{{- include "my-utils.validateAuth" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -15,7 +16,7 @@ spec:
   template:
     metadata:
       annotations:
-        {{- if and .Values.auth.enabled (not .Values.auth.existingSecret) }}
+        {{- if and (include "my-utils.tokenAuth" .) (not .Values.auth.existingSecret) }}
         # Roll pods when the chart-managed token changes.
         checksum/auth: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
         {{- end }}
@@ -72,12 +73,29 @@ spec:
             - name: OTEL_RESOURCE_ATTRIBUTES
               value: "k8s.namespace.name={{ .Release.Namespace }},k8s.pod.name=$(K8S_POD_NAME){{ with .Values.tracing.resourceAttributes }},{{ . }}{{ end }}"
             {{- end }}
-            {{- if .Values.auth.enabled }}
+            {{- if include "my-utils.tokenAuth" . }}
             - name: MCP_AUTH_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: {{ include "my-utils.secretName" . }}
                   key: {{ include "my-utils.secretKey" . }}
+            {{- else if eq .Values.auth.mode "oauth" }}
+            - name: MCP_OAUTH_ISSUER
+              value: {{ .Values.auth.oauth.issuer | quote }}
+            - name: MCP_RESOURCE_URL
+              value: {{ .Values.auth.oauth.resourceURL | quote }}
+            {{- with .Values.auth.oauth.audience }}
+            - name: MCP_OAUTH_AUDIENCE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.auth.oauth.jwksURL }}
+            - name: MCP_OAUTH_JWKS_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.auth.oauth.requiredScopes }}
+            - name: MCP_OAUTH_REQUIRED_SCOPES
+              value: {{ join " " . | quote }}
+            {{- end }}
             {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}

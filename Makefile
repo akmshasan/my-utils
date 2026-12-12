@@ -7,7 +7,7 @@ GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.10.0
 IMAGE   ?= my-utils
 CHART   := deploy/helm/my-utils
 
-.PHONY: ci staticcheck vuln smoke build test lint run run-http inspect clean docker-build docker-buildx docker-run helm-lint helm-template obs-up obs-down
+.PHONY: cover ci staticcheck vuln smoke build test lint run run-http inspect clean docker-build docker-buildx docker-run helm-lint helm-template obs-up obs-down
 
 build:
 	go build -trimpath -ldflags "$(LDFLAGS)" -o $(BINARY) ./cmd/my-utils
@@ -15,8 +15,14 @@ build:
 test:
 	go test -race ./...
 
+# Same measurement as CI: counts code covered by tests in other packages.
+cover:
+	go test -race -count=1 -coverpkg=./... -coverprofile=coverage.out -covermode=atomic ./...
+	go tool cover -func=coverage.out | tail -1
+	@echo "HTML report: go tool cover -html=coverage.out"
+
 # Roughly what CI's "go" + "helm" jobs run.
-ci: lint staticcheck test vuln helm-lint
+ci: lint staticcheck cover vuln helm-lint
 	go mod tidy -diff
 
 staticcheck:
@@ -75,6 +81,7 @@ obs-down:
 helm-lint:
 	helm lint --strict $(CHART)
 	helm lint --strict $(CHART) --set mcp.stateless=true,autoscaling.enabled=true,podDisruptionBudget.enabled=true,ingress.enabled=true
+	helm lint --strict $(CHART) --set auth.mode=oauth,auth.oauth.issuer=https://idp.example.com,auth.oauth.resourceURL=https://mcp.example.com/mcp
 
 helm-template:
 	helm template my-utils $(CHART)

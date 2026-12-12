@@ -5,10 +5,13 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -18,6 +21,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 )
 
 func TestMain(m *testing.M) {
@@ -229,5 +233,69 @@ func TestSetupTracingDisabledByDefault(t *testing.T) {
 	t.Setenv("OTEL_TRACES_EXPORTER", "zipkin-v0")
 	if _, _, err := SetupTracing(context.Background(), "test"); err == nil {
 		t.Error("expected error for unsupported exporter")
+	}
+}
+
+func TestSetupTracingExporters(t *testing.T) {
+	t.Run("console", func(t *testing.T) {
+		t.Setenv("OTEL_TRACES_EXPORTER", "console")
+		shutdown, exp, err := SetupTracing(context.Background(), "test")
+		if err != nil || exp != "console" {
+			t.Fatalf("exp=%q err=%v", exp, err)
+		}
+		if err := shutdown(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Run("otlp inferred from endpoint", func(t *testing.T) {
+		t.Setenv("OTEL_TRACES_EXPORTER", "")
+		t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:1") // nothing listens; export is async
+		t.Setenv("OTEL_SERVICE_NAME", "custom-name")
+		shutdown, exp, err := SetupTracing(context.Background(), "test")
+		if err != nil || exp != "otlp" {
+			t.Fatalf("exp=%q err=%v", exp, err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = shutdown(ctx) // may report the unreachable collector; must not hang
+	})
+	// Leave a no-op provider behind for other tests.
+	otel.SetTracerProvider(noop.NewTracerProvider())
+}
+
+func TestServeMetrics(t *testing.T) {
+	m := NewMetrics("test")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- ServeMetrics(ctx, addr, m, slog.New(slog.NewTextHandler(io.Discard, nil))) }()
+
+	var resp *http.Response
+	for i := 0; i < 100; i++ {
+		if resp, err = http.Get("http://" + addr + "/metrics"); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(body), "mcp_server_build_info") {
+		t.Error("metrics body missing build info")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("ServeMetrics returned %v after shutdown", err)
+	}
+	if err := ServeMetrics(context.Background(), "256.0.0.1:0", m, slog.Default()); err == nil {
+		t.Error("expected listen error for an invalid address")
 	}
 }

@@ -45,14 +45,33 @@ tracing:
   resourceAttributes: ""
 
 auth:
-  # Static bearer token for /mcp. Strongly recommended for anything beyond local testing.
-  enabled: true
+  # token: one static bearer token (from a Secret). Simple; fine for personal use.
+  # oauth: OAuth 2.1 resource server. Clients log in at your identity provider
+  #        (Keycloak, Auth0, Entra, Okta...) and send JWT access tokens.
+  # none:  no authentication. Only for trusted networks / local testing.
+  mode: token
+
+  # ---- mode: token ----
   # Use an existing Secret (recommended: create it with External Secrets / Sealed Secrets).
   existingSecret: ""
   existingSecretKey: token
   # Only used when existingSecret is empty: the chart creates a Secret with this
   # token. If left empty, a random token is generated once and kept across upgrades.
   token: ""
+
+  # ---- mode: oauth ----
+  oauth:
+    # Issuer URL; must equal the "iss" claim, e.g. https://keycloak.example.com/realms/mcp
+    issuer: ""
+    # This server's public URL INCLUDING /mcp, e.g. https://mcp.example.com/mcp.
+    # Tokens must have it as audience; clients discover the login server from it.
+    resourceURL: ""
+    # Override when the IdP puts something else in "aud" (e.g. an Auth0 API identifier).
+    audience: ""
+    # Skip OIDC discovery and use this JWKS URL directly.
+    jwksURL: ""
+    # Scopes every token must carry (403 otherwise), e.g. [mcp:tools]
+    requiredScopes: []
 
 # Extra environment variables for the container.
 extraEnv: []

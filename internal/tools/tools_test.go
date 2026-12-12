@@ -153,3 +153,62 @@ func TestExplainCron(t *testing.T) {
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+func TestInputLimits(t *testing.T) {
+	big := strings.Repeat("a", maxHashInput+1)
+	if _, err := Hash(HashInput{Text: big}); err == nil {
+		t.Error("Hash accepted oversized input")
+	}
+	if _, err := Hash(HashInput{Text: "x", Encoding: "base32"}); err == nil {
+		t.Error("Hash accepted unknown encoding")
+	}
+	if _, err := Base64Encode(Base64Input{Text: big}); err == nil {
+		t.Error("Base64Encode accepted oversized input")
+	}
+	if _, err := Base64Decode(Base64Input{Text: big}); err == nil {
+		t.Error("Base64Decode accepted oversized input")
+	}
+	if _, err := Base64Decode(Base64Input{Text: "aGk=", Variant: "nope"}); err == nil {
+		t.Error("Base64Decode accepted unknown variant")
+	}
+	if _, err := DecodeJWT(JWTInput{Token: strings.Repeat("a", maxJWTLen+1)}, fixedNow); err == nil {
+		t.Error("DecodeJWT accepted oversized token")
+	}
+	zones := make([]string, maxTargetZones+1)
+	if _, err := ConvertTimezone(TimezoneInput{ToZones: zones}, fixedNow); err == nil {
+		t.Error("ConvertTimezone accepted too many zones")
+	}
+	if _, err := ConvertTimezone(TimezoneInput{FromZone: "Nowhere/X", ToZones: []string{"UTC"}}, fixedNow); err == nil {
+		t.Error("ConvertTimezone accepted unknown from_zone")
+	}
+	if _, err := ConvertTimezone(TimezoneInput{Time: "yesterday", ToZones: []string{"UTC"}}, fixedNow); err == nil {
+		t.Error("ConvertTimezone accepted unparseable time")
+	}
+	for _, in := range []CronInput{
+		{Expression: "@daily", Count: 21},
+		{Expression: "@daily", Timezone: "Nowhere/X"},
+		{Expression: "CRON_TZ=UTC 0 * * * *"},
+	} {
+		if _, err := ExplainCron(in, fixedNow); err == nil {
+			t.Errorf("ExplainCron(%+v): expected error", in)
+		}
+	}
+}
+
+func TestJWTPayloadErrorsAndNbf(t *testing.T) {
+	seg := func(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
+	hdr := seg(`{"alg":"none"}`)
+	if _, err := DecodeJWT(JWTInput{Token: hdr + ".!!!.x"}, fixedNow); err == nil {
+		t.Error("bad payload base64 accepted")
+	}
+	if _, err := DecodeJWT(JWTInput{Token: hdr + "." + seg("not json") + ".x"}, fixedNow); err == nil {
+		t.Error("non-JSON payload accepted")
+	}
+	out, err := DecodeJWT(JWTInput{Token: hdr + "." + seg(`{"nbf":1700000000.5,"exp":"soon"}`) + ".x"}, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Times["nbf"] == "" || out.Expired != nil {
+		t.Errorf("nbf/exp handling: %+v", out)
+	}
+}

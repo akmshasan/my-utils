@@ -53,7 +53,7 @@ func connectHTTP(t *testing.T, url, tok string) (*mcp.ClientSession, error) {
 }
 
 func TestHealthz(t *testing.T) {
-	ts := startServer(t, Config{AuthToken: token})
+	ts := startServer(t, Config{Auth: StaticTokenAuth(token)})
 	resp, err := http.Get(ts.URL + HealthPath) // no token: health must stay open for probes
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +66,7 @@ func TestHealthz(t *testing.T) {
 }
 
 func TestAuthRequired(t *testing.T) {
-	ts := startServer(t, Config{AuthToken: token})
+	ts := startServer(t, Config{Auth: StaticTokenAuth(token)})
 	for _, tok := range []string{"", "wrong"} {
 		req, _ := http.NewRequest(http.MethodPost, ts.URL+MCPPath, strings.NewReader(`{}`))
 		if tok != "" {
@@ -88,7 +88,7 @@ func TestAuthRequired(t *testing.T) {
 
 func TestFullSessionOverHTTP(t *testing.T) {
 	for _, stateless := range []bool{false, true} {
-		ts := startServer(t, Config{AuthToken: token, Stateless: stateless})
+		ts := startServer(t, Config{Auth: StaticTokenAuth(token), Stateless: stateless})
 		cs, err := connectHTTP(t, ts.URL, token)
 		if err != nil {
 			t.Fatalf("stateless=%v: connect: %v", stateless, err)
@@ -124,7 +124,7 @@ func TestNoAuthWhenTokenUnset(t *testing.T) {
 
 func TestHTTPMetrics(t *testing.T) {
 	m := telemetry.NewMetrics("test")
-	ts := httptest.NewServer(Handler(server.New("test", server.Options{Metrics: m}), Config{AuthToken: token, Metrics: m}))
+	ts := httptest.NewServer(Handler(server.New("test", server.Options{Metrics: m}), Config{Auth: StaticTokenAuth(token), Metrics: m}))
 	t.Cleanup(ts.Close)
 
 	resp, err := http.Post(ts.URL+MCPPath, "application/json", strings.NewReader(`{}`)) // no token
@@ -167,7 +167,7 @@ func TestHTTPMetrics(t *testing.T) {
 }
 
 func TestCrossSiteBrowserRequestRejected(t *testing.T) {
-	ts := startServer(t, Config{AuthToken: token})
+	ts := startServer(t, Config{Auth: StaticTokenAuth(token)})
 	req, _ := http.NewRequest(http.MethodPost, ts.URL+MCPPath, strings.NewReader(`{}`))
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Sec-Fetch-Site", "cross-site") // what a browser sends from another origin
