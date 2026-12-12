@@ -30,6 +30,7 @@ import (
 	"github.com/akmshasan/my-utils/internal/oauth"
 	"github.com/akmshasan/my-utils/internal/server"
 	"github.com/akmshasan/my-utils/internal/telemetry"
+	"github.com/akmshasan/my-utils/internal/tools"
 )
 
 // Set at build time: go build -ldflags "-X main.version=1.2.3"
@@ -88,12 +89,17 @@ func parseConfig(args []string, getenv func(string) string, stderr io.Writer) (c
 		if c.authToken != "" {
 			return c, errors.New("set either MCP_AUTH_TOKEN or MCP_OAUTH_ISSUER, not both")
 		}
+		toolScopes, err := oauth.ParseToolScopes(getenv("MCP_OAUTH_TOOL_SCOPES"))
+		if err != nil {
+			return c, fmt.Errorf("MCP_OAUTH_TOOL_SCOPES: %w", err)
+		}
 		c.oauth = &oauth.Config{
 			Issuer:         issuer,
 			ResourceURL:    getenv("MCP_RESOURCE_URL"),
 			Audience:       getenv("MCP_OAUTH_AUDIENCE"),
 			JWKSURL:        getenv("MCP_OAUTH_JWKS_URL"),
 			RequiredScopes: oauth.ParseScopes(getenv("MCP_OAUTH_REQUIRED_SCOPES")),
+			ToolScopes:     toolScopes,
 		}
 		if err := c.oauth.Validate(); err != nil {
 			return c, fmt.Errorf("OAuth config: %w", err)
@@ -153,7 +159,15 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 		}()
 	}
 
-	srv := server.New(version, server.Options{Logger: logger, Metrics: metrics})
+	var toolScopes oauth.ToolScopes
+	if cfg.oauth != nil {
+		toolScopes = cfg.oauth.ToolScopes
+	}
+	srv := server.New(version, server.Options{Logger: logger, Metrics: metrics, ToolScopes: toolScopes})
+	if err := toolScopes.Validate(tools.Names()); err != nil {
+		logger.Error("invalid configuration", "err", err)
+		return 2
+	}
 
 	switch cfg.transport {
 	case "stdio":

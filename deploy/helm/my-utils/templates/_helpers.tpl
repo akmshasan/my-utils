@@ -48,6 +48,15 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- if .Values.auth.existingSecret }}{{ .Values.auth.existingSecretKey }}{{ else }}token{{ end }}
 {{- end }}
 
+{{/* {jwt_decode: [mcp:jwt], hash: [a, b]} -> "hash=a b;jwt_decode=mcp:jwt" (sorted keys: stable output) */}}
+{{- define "my-utils.toolScopes" -}}
+{{- $parts := list }}
+{{- range $tool, $scopes := . }}
+{{- $parts = append $parts (printf "%s=%s" $tool (join " " $scopes)) }}
+{{- end }}
+{{- join ";" $parts }}
+{{- end }}
+
 {{- define "my-utils.tokenAuth" -}}
 {{- if eq .Values.auth.mode "token" }}true{{ end }}
 {{- end }}

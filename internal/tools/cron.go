@@ -81,7 +81,7 @@ func ExplainCron(in CronInput, now time.Time) (CronOutput, error) {
 }
 
 func registerCron(s *mcp.Server) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "cron_explain",
 		Title:       "Explain cron expression",
 		Description: "Validate a cron expression, break down its fields and list the next run times in a timezone.",

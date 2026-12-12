@@ -65,7 +65,7 @@ func Hash(in HashInput) (HashOutput, error) {
 }
 
 func registerHash(s *mcp.Server) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "hash",
 		Title:       "Hash text",
 		Description: "Compute a cryptographic hash (md5, sha1, sha256, sha512) of text. md5/sha1 are for checksums only, not security.",

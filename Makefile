@@ -7,7 +7,7 @@ GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.10.0
 IMAGE   ?= my-utils
 CHART   := deploy/helm/my-utils
 
-.PHONY: cover ci staticcheck vuln smoke build test lint run run-http inspect clean docker-build docker-buildx docker-run helm-lint helm-template obs-up obs-down
+.PHONY: e2e-keycloak cover ci staticcheck vuln smoke build test lint run run-http inspect clean docker-build docker-buildx docker-run helm-lint helm-template obs-up obs-down
 
 build:
 	go build -trimpath -ldflags "$(LDFLAGS)" -o $(BINARY) ./cmd/my-utils
@@ -30,6 +30,10 @@ staticcheck:
 
 vuln:
 	go run $(GOVULNCHECK) ./...
+
+# OAuth against a real Keycloak in Docker (realm: deploy/keycloak/realm-mcp.json).
+e2e-keycloak: build
+	scripts/keycloak-e2e.sh
 
 # Smoke test a running server (make run-http / docker-run / obs-up first).
 smoke:

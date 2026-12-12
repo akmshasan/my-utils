@@ -53,7 +53,7 @@ func GenerateUUIDs(in UUIDInput) (UUIDOutput, error) {
 }
 
 func registerUUID(s *mcp.Server) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "uuid_generate",
 		Title:       "Generate UUIDs",
 		Description: "Generate one or more UUIDs (v4 random or v7 time-ordered).",

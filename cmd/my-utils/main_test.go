@@ -80,6 +80,14 @@ func TestConfigErrors(t *testing.T) {
 			"MCP_AUTH_TOKEN": "x", "MCP_OAUTH_ISSUER": "https://idp.example.com",
 		}, "not both"},
 		"oauth missing resource": {nil, map[string]string{"MCP_OAUTH_ISSUER": "https://idp.example.com"}, "resource URL is required"},
+		"tool scopes malformed": {nil, map[string]string{
+			"MCP_OAUTH_ISSUER": "https://idp.example.com", "MCP_RESOURCE_URL": "https://mcp.example.com/mcp",
+			"MCP_OAUTH_TOOL_SCOPES": "jwt_decode",
+		}, "MCP_OAUTH_TOOL_SCOPES"},
+		"tool scopes typo": {[]string{"-transport", "http"}, map[string]string{
+			"MCP_OAUTH_ISSUER": "https://idp.example.com", "MCP_RESOURCE_URL": "https://mcp.example.com/mcp",
+			"MCP_OAUTH_TOOL_SCOPES": "jwt_decod=mcp:jwt",
+		}, `unknown tool \"jwt_decod\"`},
 		"oauth plain http": {nil, map[string]string{
 			"MCP_OAUTH_ISSUER": "http://idp.example.com", "MCP_RESOURCE_URL": "https://mcp.example.com/mcp",
 		}, "must use https"},

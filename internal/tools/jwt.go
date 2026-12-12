@@ -95,7 +95,7 @@ func numericDate(v any) (time.Time, bool) {
 }
 
 func registerJWT(s *mcp.Server) {
-	mcp.AddTool(s, &mcp.Tool{
+	addTool(s, &mcp.Tool{
 		Name:        "jwt_decode",
 		Title:       "Decode JWT",
 		Description: "Decode a JWT's header and payload, show exp/iat/nbf as dates and whether it is expired. Does NOT verify the signature.",

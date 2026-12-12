@@ -8,6 +8,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/akmshasan/my-utils/internal/oauth"
 	"github.com/akmshasan/my-utils/internal/prompts"
 	"github.com/akmshasan/my-utils/internal/resources"
 	"github.com/akmshasan/my-utils/internal/telemetry"
@@ -22,6 +23,9 @@ type Options struct {
 	Metrics *telemetry.Metrics
 	// Tracing is always wired; it is a no-op unless telemetry.SetupTracing
 	// installed a real TracerProvider.
+
+	// ToolScopes enforces per-tool OAuth scopes (OAuth mode only).
+	ToolScopes oauth.ToolScopes
 }
 
 // New returns a fully registered MCP server.
@@ -42,10 +46,14 @@ func New(version string, opts Options) *mcp.Server {
 	resources.Register(s)
 	prompts.Register(s)
 
-	s.AddReceivingMiddleware(telemetry.Middleware(telemetry.MiddlewareConfig{
-		Metrics:      opts.Metrics,
-		ResourceName: resources.NameForURI,
-		Logger:       opts.Logger,
-	}))
+	// First = outermost: telemetry also records requests the scope check denies.
+	s.AddReceivingMiddleware(
+		telemetry.Middleware(telemetry.MiddlewareConfig{
+			Metrics:      opts.Metrics,
+			ResourceName: resources.NameForURI,
+			Logger:       opts.Logger,
+		}),
+		oauth.MCPMiddleware(opts.ToolScopes),
+	)
 	return s
 }

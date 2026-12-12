@@ -72,6 +72,11 @@ auth:
     jwksURL: ""
     # Scopes every token must carry (403 otherwise), e.g. [mcp:tools]
     requiredScopes: []
+    # Extra scopes per tool. Calling the tool without them gets 403
+    # insufficient_scope naming the scope, so clients can re-authorize ("step-up").
+    # Unknown tool names make the server refuse to start (typo protection).
+    toolScopes: {}
+    #  jwt_decode: [mcp:jwt]
 
 # Extra environment variables for the container.
 extraEnv: []

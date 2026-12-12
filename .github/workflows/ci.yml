@@ -73,6 +73,25 @@ jobs:
       - name: govulncheck (known vulnerabilities in reachable code)
         run: go run "$GOVULNCHECK" ./...
 
+  keycloak-e2e:
+    name: OAuth e2e - real Keycloak
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # Starts Keycloak (realm from deploy/keycloak/realm-mcp.json), runs the
+      # binary as an OAuth resource server and checks real tokens: valid,
+      # wrong audience, missing scope, tampered, per-tool step-up, key rotation.
+      - name: OAuth end-to-end against Keycloak
+        run: make e2e-keycloak
+
   helm:
     name: Helm - lint, schema
     runs-on: ubuntu-latest

@@ -96,6 +96,10 @@ spec:
             - name: MCP_OAUTH_REQUIRED_SCOPES
               value: {{ join " " . | quote }}
             {{- end }}
+            {{- with .Values.auth.oauth.toolScopes }}
+            - name: MCP_OAUTH_TOOL_SCOPES
+              value: {{ include "my-utils.toolScopes" . | quote }}
+            {{- end }}
             {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
