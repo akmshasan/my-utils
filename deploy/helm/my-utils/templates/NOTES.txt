@@ -11,16 +11,24 @@ MCP endpoint (in cluster):
 Try it locally:
   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "my-utils.fullname" . }} 8080:{{ .Values.service.port }}
   curl http://127.0.0.1:8080/healthz
-{{- if .Values.auth.enabled }}
+{{- if eq .Values.auth.mode "token" }}
 
-Bearer token:
+Auth: static bearer token. Get it with:
   kubectl -n {{ .Release.Namespace }} get secret {{ include "my-utils.secretName" . }} -o jsonpath='{.data.{{ include "my-utils.secretKey" . }}}' | base64 -d
 
 Connect Claude Code:
   claude mcp add --transport http my-utils-k8s http://127.0.0.1:8080/mcp --header "Authorization: Bearer <token>"
+{{- else if eq .Values.auth.mode "oauth" }}
+
+Auth: OAuth 2.1 (issuer {{ .Values.auth.oauth.issuer }})
+  Metadata: {{ .Values.auth.oauth.resourceURL | trimSuffix "/mcp" }}/.well-known/oauth-protected-resource/mcp
+  Make sure the Ingress routes /.well-known/* to this service (the default path "/" does).
+
+Connect Claude Code (it discovers the login server and opens a browser):
+  claude mcp add --transport http my-utils {{ .Values.auth.oauth.resourceURL }}
 {{- else }}
 
-WARNING: auth.enabled=false - the /mcp endpoint is unauthenticated.
+WARNING: auth.mode=none - the /mcp endpoint is unauthenticated.
 
 Connect Claude Code:
   claude mcp add --transport http my-utils-k8s http://127.0.0.1:8080/mcp

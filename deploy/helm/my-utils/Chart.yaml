@@ -2,7 +2,7 @@ apiVersion: v2
 name: my-utils
 description: my-utils MCP server (Streamable HTTP) - UUID, hash, base64, JWT, timezone and cron tools
 type: application
-version: 0.2.0      # chart version: bump on any chart change
+version: 0.3.0      # chart version: bump on any chart change
 appVersion: "0.1.0" # default image tag
 kubeVersion: ">=1.25.0-0"
 keywords: [mcp, model-context-protocol, go]

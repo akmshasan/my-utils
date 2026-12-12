@@ -48,19 +48,27 @@ jobs:
       - name: staticcheck
         run: go run "$STATICCHECK" ./...
 
+      # -coverpkg=./... credits code exercised by tests in OTHER packages
+      # (e.g. protocol-level tests in internal/server cover prompts/resources).
       - name: Test (race detector + coverage)
-        run: go test -race -count=1 -coverprofile=coverage.out -covermode=atomic ./...
+        run: go test -race -count=1 -coverpkg=./... -coverprofile=coverage.out -covermode=atomic ./...
 
-      - name: Coverage summary
+      - name: Coverage summary and gate
+        env:
+          COVERAGE_MIN: "85"
         run: |
-          total=$(go tool cover -func=coverage.out | awk '/^total:/ {print $3}')
-          echo "Total coverage: $total"
+          total=$(go tool cover -func=coverage.out | awk '/^total:/ {sub("%","",$3); print $3}')
+          echo "Total coverage: ${total}% (minimum ${COVERAGE_MIN}%)"
           {
-            echo "### Go coverage: $total"
+            echo "### Go coverage: ${total}%"
             echo '```'
             go tool cover -func=coverage.out | awk '{print $NF, $1}' | grep -v '^100.0%' | sort -n | head -15
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          if awk -v t="$total" -v m="$COVERAGE_MIN" 'BEGIN { exit !(t < m) }'; then
+            echo "::error::coverage ${total}% is below the ${COVERAGE_MIN}% minimum"
+            exit 1
+          fi
 
       - name: govulncheck (known vulnerabilities in reachable code)
         run: go run "$GOVULNCHECK" ./...
@@ -91,7 +99,8 @@ jobs:
           go install "$KUBECONFORM"
           for set in \
             "" \
-            "mcp.stateless=true,autoscaling.enabled=true,podDisruptionBudget.enabled=true,ingress.enabled=true,metrics.serviceMonitor.enabled=true,metrics.podAnnotations=true,tracing.enabled=true"
+            "mcp.stateless=true,autoscaling.enabled=true,podDisruptionBudget.enabled=true,ingress.enabled=true,metrics.serviceMonitor.enabled=true,metrics.podAnnotations=true,tracing.enabled=true" \
+            "auth.mode=oauth,auth.oauth.issuer=https://idp.example.com/realms/mcp,auth.oauth.resourceURL=https://mcp.example.com/mcp,auth.oauth.requiredScopes[0]=mcp:tools"
           do
             echo "::group::values: ${set:-defaults}"
             helm template my-utils deploy/helm/my-utils ${set:+--set "$set"} |
@@ -101,13 +110,16 @@ jobs:
             echo "::endgroup::"
           done
 
-      - name: Guard rejects multi-replica stateful setup
+      - name: Guards reject invalid configurations
         run: |
-          if helm template t deploy/helm/my-utils --set replicaCount=2 >/dev/null 2>&1; then
-            echo "::error::chart rendered replicaCount=2 with stateful sessions; the guard is broken"
-            exit 1
-          fi
-          echo "guard fired as expected"
+          for bad in "replicaCount=2" "auth.mode=basic" "auth.mode=oauth" \
+                     "auth.mode=oauth,auth.oauth.issuer=https://x,auth.oauth.resourceURL=https://mcp.example.com"; do
+            if helm template t deploy/helm/my-utils --set "$bad" >/dev/null 2>&1; then
+              echo "::error::chart rendered invalid values '$bad'; a guard is broken"
+              exit 1
+            fi
+            echo "rejected as expected: $bad"
+          done
 
   docker:
     name: Docker - build, smoke test, publish

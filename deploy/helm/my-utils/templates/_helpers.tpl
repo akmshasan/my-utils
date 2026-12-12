@@ -48,6 +48,22 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- if .Values.auth.existingSecret }}{{ .Values.auth.existingSecretKey }}{{ else }}token{{ end }}
 {{- end }}
 
+{{- define "my-utils.tokenAuth" -}}
+{{- if eq .Values.auth.mode "token" }}true{{ end }}
+{{- end }}
+
+{{- define "my-utils.validateAuth" -}}
+{{- $mode := .Values.auth.mode }}
+{{- if not (has $mode (list "token" "oauth" "none")) }}
+{{- fail (printf "auth.mode must be token, oauth or none (got %q)" $mode) }}
+{{- end }}
+{{- if eq $mode "oauth" }}
+{{- if not .Values.auth.oauth.issuer }}{{ fail "auth.oauth.issuer is required when auth.mode=oauth" }}{{ end }}
+{{- if not .Values.auth.oauth.resourceURL }}{{ fail "auth.oauth.resourceURL is required when auth.mode=oauth (public URL including /mcp)" }}{{ end }}
+{{- if not (hasSuffix "/mcp" (trimSuffix "/" .Values.auth.oauth.resourceURL)) }}{{ fail "auth.oauth.resourceURL must end with /mcp" }}{{ end }}
+{{- end }}
+{{- end }}
+
 {{/*
 Guard: in-memory MCP sessions + multiple pods = "session not found" errors.
 */}}

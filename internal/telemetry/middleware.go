@@ -157,6 +157,16 @@ func describe(method string, req mcp.Request, resourceName func(string) string) 
 	if id := req.GetID(); id.IsValid() {
 		attrs = append(attrs, attribute.String("jsonrpc.request.id", fmt.Sprint(id.Raw())))
 	}
+	// Who called: set by the bearer-auth middleware (OAuth subject or
+	// "static-token"). On spans only; never a metric label (unbounded).
+	if extra := req.GetExtra(); extra != nil && extra.TokenInfo != nil {
+		if extra.TokenInfo.UserID != "" {
+			attrs = append(attrs, attribute.String("user.id", extra.TokenInfo.UserID))
+		}
+		if c, ok := extra.TokenInfo.Extra["client_id"].(string); ok && c != "" {
+			attrs = append(attrs, attribute.String("oauth.client_id", c))
+		}
+	}
 
 	var target string
 	switch p := req.GetParams().(type) {
