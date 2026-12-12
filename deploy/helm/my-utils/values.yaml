@@ -1,7 +1,7 @@
 # Default values for my-utils.
 
 image:
-  repository: my-utils   # e.g. asia-southeast1-docker.pkg.dev/<project>/<repo>/my-utils
+  repository: ghcr.io/akmshasan/my-utils   # published by CI (.github/workflows/ci.yml)
   tag: ""                  # defaults to .Chart.AppVersion
   pullPolicy: IfNotPresent
 imagePullSecrets: []

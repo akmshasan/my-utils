@@ -1,16 +1,33 @@
 BINARY  := bin/my-utils
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
+# Same pinned tool versions as .github/workflows/ci.yml
+STATICCHECK := honnef.co/go/tools/cmd/staticcheck@v0.8.2
+GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.10.0
 IMAGE   ?= my-utils
 CHART   := deploy/helm/my-utils
 
-.PHONY: build test lint run run-http inspect clean docker-build docker-buildx docker-run helm-lint helm-template obs-up obs-down
+.PHONY: ci staticcheck vuln smoke build test lint run run-http inspect clean docker-build docker-buildx docker-run helm-lint helm-template obs-up obs-down
 
 build:
 	go build -trimpath -ldflags "$(LDFLAGS)" -o $(BINARY) ./cmd/my-utils
 
 test:
 	go test -race ./...
+
+# Roughly what CI's "go" + "helm" jobs run.
+ci: lint staticcheck test vuln helm-lint
+	go mod tidy -diff
+
+staticcheck:
+	go run $(STATICCHECK) ./...
+
+vuln:
+	go run $(GOVULNCHECK) ./...
+
+# Smoke test a running server (make run-http / docker-run / obs-up first).
+smoke:
+	TOKEN=$${TOKEN:-dev-token} scripts/smoke-test.sh
 
 lint:
 	@out=$$(gofmt -l .); if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi

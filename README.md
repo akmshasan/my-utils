@@ -1,5 +1,7 @@
 # my-utils MCP server
 
+[![CI](https://github.com/akmshasan/my-utils/actions/workflows/ci.yml/badge.svg)](https://github.com/akmshasan/my-utils/actions/workflows/ci.yml)
+
 Learning project: an [MCP](https://modelcontextprotocol.io) server in Go using the
 official SDK (`github.com/modelcontextprotocol/go-sdk`).
 Transports: **stdio** (default) and **Streamable HTTP**.
@@ -58,6 +60,7 @@ make test      # go test -race ./...
 make run-http  # HTTP on 127.0.0.1:8080/mcp, metrics on :9090
 make obs-up    # local server + Jaeger + Prometheus
 make inspect   # MCP Inspector web UI (needs Node.js)
+make ci                       # what CI runs (lint, staticcheck, test, vuln, helm)
 make docker-build / docker-run
 make helm-lint / helm-template
 ```
@@ -152,6 +155,34 @@ make obs-down
 
 Jaeger: http://localhost:16686, Prometheus: http://localhost:9091, MCP: http://localhost:8080/mcp (token `dev-token`).
 
+## CI/CD (GitHub Actions)
+
+`.github/workflows/ci.yml` runs on every push to `main`, every PR, and `v*` tags.
+
+| Job | What it checks / does |
+|---|---|
+| **go** | `go mod tidy -diff`, gofmt + vet, staticcheck, `go test -race` with coverage (in the run summary), govulncheck |
+| **helm** | `helm lint --strict` (defaults + all features), kubeconform against Kubernetes + CRD schemas, the multi-replica guard |
+| **docker** | builds the image, runs it, `scripts/smoke-test.sh` (health, auth, MCP handshake, tool/resource/prompt, metrics), checks non-root and a clean SIGTERM exit. On `main`/tags: multi-arch (amd64+arm64) push to `ghcr.io/akmshasan/my-utils` with SBOM + provenance |
+| **chart** | `v*` tags only: `helm push` to `oci://ghcr.io/akmshasan/charts/my-utils` |
+
+Image tags: `latest` + `sha-<short>` from `main`; `1.2.3` + `1.2` from tag `v1.2.3`.
+
+Releasing:
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
+helm install my-utils oci://ghcr.io/akmshasan/charts/my-utils --version 0.1.0 -n mcp --create-namespace
+```
+
+Security practices:
+- `permissions: contents: read` by default; only publishing jobs get `packages: write`.
+- Third-party actions are pinned to **commit SHAs** (a tag can be moved by an attacker). Go tools are pinned by version.
+- `persist-credentials: false` on checkout, so the token is not left in `.git/config`.
+- Dependabot (`.github/dependabot.yml`) opens weekly PRs for Go modules, actions and base images.
+
+Run the same checks locally: `make ci`. Smoke test a running server: `make run-http` then `make smoke TOKEN=...`.
+
 ## Docker
 
 ```sh
@@ -175,7 +206,7 @@ Chart: `deploy/helm/my-utils`.
 ```sh
 make helm-lint
 helm upgrade --install my-utils deploy/helm/my-utils -n mcp --create-namespace \
-  --set image.repository=<registry>/my-utils --set image.tag=<version>
+  --set image.tag=<version>      # image defaults to ghcr.io/akmshasan/my-utils
 helm test my-utils -n mcp           # wget /healthz from inside the cluster
 ```
 

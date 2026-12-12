@@ -71,9 +71,6 @@ func Handler(server *mcp.Server, cfg Config) http.Handler {
 			Logger:              logger,
 			MaxRequestBodyBytes: maxBodyBytes,
 			SessionTimeout:      30 * time.Minute, // reap idle sessions
-			// Rejects browser cross-site requests (Sec-Fetch-Site / Origin
-			// checks). Non-browser MCP clients are unaffected.
-			CrossOriginProtection: http.NewCrossOriginProtection(),
 			// DNS-rebinding protection for localhost is ON by default.
 		},
 	)
@@ -84,6 +81,10 @@ func Handler(server *mcp.Server, cfg Config) http.Handler {
 			AllowMissingExpiration: true, // a static token has no expiry
 		})(mcpHandler)
 	}
+	// Outermost: reject browser cross-site requests (Sec-Fetch-Site / Origin
+	// checks, Go 1.25+ stdlib) before auth even runs. Non-browser MCP
+	// clients send no such headers and are unaffected.
+	protected = http.NewCrossOriginProtection().Handler(protected)
 
 	mux := http.NewServeMux()
 	// Metrics wrap auth too, so rejected (401) requests are counted.
